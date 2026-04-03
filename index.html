@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Symmetry Painter</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            touch-action: none; /* スクロール防止 */
+            background-color: #f3f4f6;
+        }
+        canvas {
+            cursor: crosshair;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+            background-color: white;
+            display: block;
+        }
+        .active-tool {
+            background-color: #4f46e5 !important;
+            color: white !important;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-4 font-sans">
+
+    <div class="w-full max-w-4xl bg-white rounded-xl shadow-lg p-6 flex flex-col gap-4">
+        <!-- Header -->
+        <div class="flex flex-wrap justify-between items-center gap-4">
+            <h1 class="text-2xl font-bold text-gray-800">Symmetry Painter</h1>
+            <div class="flex gap-2">
+                <button id="rulerBtn" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg transition flex items-center gap-2">
+                    <span>📏</span> 定規 (直線)
+                </button>
+                <button id="clearBtn" class="px-4 py-2 bg-red-500 hover:bg-red-600 text-white rounded-lg transition">全消去</button>
+                <button id="downloadBtn" class="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg transition">保存</button>
+            </div>
+        </div>
+
+        <!-- Controls -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 bg-gray-50 p-4 rounded-lg border border-gray-200">
+            <!-- Mode Selection -->
+            <div class="flex flex-col gap-2">
+                <label class="text-sm font-semibold text-gray-600">対称モード</label>
+                <select id="symmetryMode" class="p-2 border rounded-md bg-white">
+                    <option value="horizontal">左右線対称 (Vertical Mirror)</option>
+                    <option value="vertical">上下線対称 (Horizontal Mirror)</option>
+                    <option value="point">点対称 (Point Symmetry)</option>
+                </select>
+            </div>
+
+            <!-- Color Selection -->
+            <div class="flex flex-col gap-2">
+                <label class="text-sm font-semibold text-gray-600">線の色</label>
+                <input type="color" id="colorPicker" value="#4f46e5" class="h-10 w-full rounded-md cursor-pointer">
+            </div>
+
+            <!-- Brush Size -->
+            <div class="flex flex-col gap-2">
+                <label class="text-sm font-semibold text-gray-600">線の太さ: <span id="sizeVal">5</span>px</label>
+                <input type="range" id="sizePicker" min="1" max="50" value="5" class="cursor-pointer">
+            </div>
+        </div>
+
+        <!-- Canvas Area -->
+        <div class="relative w-full flex justify-center bg-gray-200 rounded-lg overflow-hidden border-2 border-dashed border-gray-300" id="canvasContainer">
+            <canvas id="paintCanvas"></canvas>
+        </div>
+        
+        <p class="text-center text-gray-500 text-sm italic">
+            <span id="instructionText">ドラッグして自由に描画してください</span>
+        </p>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('paintCanvas');
+        const ctx = canvas.getContext('2d');
+        const container = document.getElementById('canvasContainer');
+        const symmetryMode = document.getElementById('symmetryMode');
+        const colorPicker = document.getElementById('colorPicker');
+        const sizePicker = document.getElementById('sizePicker');
+        const sizeVal = document.getElementById('sizeVal');
+        const clearBtn = document.getElementById('clearBtn');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const rulerBtn = document.getElementById('rulerBtn');
+        const instructionText = document.getElementById('instructionText');
+
+        let isDrawing = false;
+        let isRulerMode = false;
+        let startX = 0;
+        let startY = 0;
+        let lastX = 0;
+        let lastY = 0;
+        
+        // 直線プレビュー用のキャンバス状態保存用
+        let snapshot = null;
+
+        function clearCanvas() {
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            drawGuidelines();
+        }
+
+        function resizeCanvas() {
+            const rect = container.getBoundingClientRect();
+            // 現在の描画を保持したい場合はデータURLなどで退避させる必要がありますが
+            // 今回はシンプルにリセットします
+            canvas.width = rect.width;
+            canvas.height = Math.min(window.innerHeight * 0.6, rect.width * 0.75);
+            clearCanvas();
+        }
+
+        function drawGuidelines() {
+            const mode = symmetryMode.value;
+            ctx.save();
+            ctx.setLineDash([5, 5]);
+            ctx.strokeStyle = '#e5e7eb';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+
+            if (mode === 'horizontal') {
+                ctx.moveTo(canvas.width / 2, 0);
+                ctx.lineTo(canvas.width / 2, canvas.height);
+            } else if (mode === 'vertical') {
+                ctx.moveTo(0, canvas.height / 2);
+                ctx.lineTo(canvas.width, canvas.height / 2);
+            } else if (mode === 'point') {
+                ctx.moveTo(canvas.width / 2, 0);
+                ctx.lineTo(canvas.width / 2, canvas.height);
+                ctx.moveTo(0, canvas.height / 2);
+                ctx.lineTo(canvas.width, canvas.height / 2);
+            }
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        function getCoordinates(e) {
+            const rect = canvas.getBoundingClientRect();
+            let clientX, clientY;
+            if (e.touches && e.touches.length > 0) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            } else {
+                clientX = e.clientX;
+                clientY = e.clientY;
+            }
+            return {
+                x: clientX - rect.left,
+                y: clientY - rect.top
+            };
+        }
+
+        function startDrawing(e) {
+            isDrawing = true;
+            const { x, y } = getCoordinates(e);
+            startX = x;
+            startY = y;
+            lastX = x;
+            lastY = y;
+
+            if (isRulerMode) {
+                // 直線モードの場合、現在のキャンバス状態を保存（プレビュー用）
+                snapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            }
+        }
+
+        function stopDrawing() {
+            if (!isDrawing) return;
+            isDrawing = false;
+            snapshot = null;
+            ctx.beginPath();
+        }
+
+        function draw(e) {
+            if (!isDrawing) return;
+            if (e.cancelable) e.preventDefault();
+
+            const { x, y } = getCoordinates(e);
+            const mode = symmetryMode.value;
+            const color = colorPicker.value;
+            const size = parseInt(sizePicker.value);
+
+            if (isRulerMode) {
+                // 直線モード：保存した状態を復元してから新しい線を引く
+                if (snapshot) ctx.putImageData(snapshot, 0, 0);
+                drawSymmetricLines(startX, startY, x, y, mode, color, size);
+            } else {
+                // 自由描画モード
+                drawSymmetricLines(lastX, lastY, x, y, mode, color, size);
+                lastX = x;
+                lastY = y;
+            }
+        }
+
+        function drawSymmetricLines(x1, y1, x2, y2, mode, color, size) {
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+
+            // 元の線
+            drawLine(x1, y1, x2, y2, color, size);
+
+            if (mode === 'horizontal') {
+                drawLine(
+                    centerX + (centerX - x1), y1,
+                    centerX + (centerX - x2), y2,
+                    color, size
+                );
+            } else if (mode === 'vertical') {
+                drawLine(
+                    x1, centerY + (centerY - y1),
+                    x2, centerY + (centerY - y2),
+                    color, size
+                );
+            } else if (mode === 'point') {
+                drawLine(
+                    centerX + (centerX - x1), centerY + (centerY - y1),
+                    centerX + (centerX - x2), centerY + (centerY - y2),
+                    color, size
+                );
+            }
+        }
+
+        function drawLine(x1, y1, x2, y2, color, size) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = size;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+        }
+
+        // --- Event Listeners ---
+
+        canvas.addEventListener('mousedown', startDrawing);
+        canvas.addEventListener('mousemove', draw);
+        window.addEventListener('mouseup', stopDrawing);
+
+        canvas.addEventListener('touchstart', (e) => {
+            startDrawing(e);
+            if (e.cancelable) e.preventDefault();
+        }, { passive: false });
+        canvas.addEventListener('touchmove', (e) => {
+            draw(e);
+            if (e.cancelable) e.preventDefault();
+        }, { passive: false });
+        window.addEventListener('touchend', stopDrawing);
+
+        sizePicker.addEventListener('input', (e) => {
+            sizeVal.textContent = e.target.value;
+        });
+
+        clearBtn.addEventListener('click', () => {
+            clearCanvas();
+        });
+
+        downloadBtn.addEventListener('click', () => {
+            const link = document.createElement('a');
+            link.download = 'symmetry-art.png';
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        });
+
+        rulerBtn.addEventListener('click', () => {
+            isRulerMode = !isRulerMode;
+            rulerBtn.classList.toggle('active-tool', isRulerMode);
+            instructionText.textContent = isRulerMode 
+                ? "定規モード：クリック地点からドラッグして直線を引きます" 
+                : "自由描画モード：ドラッグして自由に描画してください";
+        });
+
+        symmetryMode.addEventListener('change', () => {
+            // モード切替時にガイドラインを表示（描画内容は消さない）
+            drawGuidelines();
+        });
+
+        // Initialize
+        window.addEventListener('load', resizeCanvas);
+        window.addEventListener('resize', resizeCanvas);
+    </script>
+</body>
+</html>
